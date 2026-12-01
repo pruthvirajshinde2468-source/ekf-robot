@@ -1,6 +1,6 @@
 import numpy as np
 from quaternion import q_from_axis_angle, q_conjugate, q_normalize, q_rotate_vector, qmul, q_to_dcm, skew, q_dot, rk4_step
-from simulate import omega_true, simulate_truth, simulate_sensors
+from simulate import omega_true, simulate_truth, simulate_sensors, magnetic_field_world, simulate_magnetometer
 from ekf import predict, propagate_P, update, q_angle_deg, run_filter, attitude_errors
 
 result = q_from_axis_angle([0, 0, 1], 90)
@@ -175,3 +175,29 @@ xs, Ps = run_filter(gyro, accel, dt, x0, P0)
 tilt, yaw = attitude_errors(xs[:, :4], qs)
 print("Test 63:", tilt[-500:].max() < 1.0 and yaw[-500:].max() > tilt[-500:].max(),
       tilt[-500:].max(), yaw[-500:].max())
+
+
+# Test 70: the field points north and down, length 1
+m = magnetic_field_world(67.0)
+print("Test 70:", np.isclose(np.linalg.norm(m), 1.0) and m[0] > 0 and m[2] < 0, m)
+
+# Test 71: level body facing north, no noise -> reading = world field
+qs_one = np.array([[1.0, 0, 0, 0]])
+mag = simulate_magnetometer(qs_one, sigma_mag=0)
+print("Test 71:", np.allclose(mag[0], m), mag[0])
+
+# Test 72: body turned 90 deg about "up" (z), no noise -> north moves to the side
+q90 = q_from_axis_angle([0, 0, 1], 90)
+mag = simulate_magnetometer(np.array([q90]), sigma_mag=0)
+print("Test 72:", np.allclose(mag[0], [0, -m[0], m[2]]), mag[0])
+
+# Test 73: the angle between "down" and the field never changes, whatever the attitude
+q_any = q_from_axis_angle([1, 2, 3], 77)
+mag = simulate_magnetometer(np.array([q_any]), sigma_mag=0)[0]
+down = q_rotate_vector(q_conjugate(q_any), [0, 0, -1.0])
+print("Test 73:", np.isclose(mag @ down, np.sin(np.radians(67))), mag @ down)
+
+# Test 74: shape and noise on the full simulated run
+ts, qs, ws = simulate_truth(omega_true)
+mag = simulate_magnetometer(qs)
+print("Test 74:", mag.shape == (2001, 3) and abs(np.linalg.norm(mag, axis=1).mean() - 1) < 0.01)

@@ -47,3 +47,17 @@ def simulate_sensors(qs, ws, dt, seed=42,
          b = b + rng.normal(0, sigma_bias*np.sqrt(dt), 3)
 
     return gyro, accel, bias_true
+
+
+def magnetic_field_world(incl_deg=67.0):
+    I = np.radians(incl_deg)
+    return np.array([np.cos(I), 0.0, -np.sin(I)])
+
+def simulate_magnetometer(qs, seed=7, sigma_mag=0.02, incl_deg= 67.0):
+    rng = np.random.default_rng(seed)
+    m_world = magnetic_field_world(incl_deg)
+    n = len(qs)
+    mag = np.zeros((n, 3))
+    for i in range(n):
+        mag[i] = q_rotate_vector(q_conjugate(qs[i]), m_world) + rng.normal(0, sigma_mag, 3)
+    return mag
