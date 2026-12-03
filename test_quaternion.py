@@ -1,7 +1,8 @@
 import numpy as np
-from quaternion import q_from_axis_angle, q_conjugate, q_normalize, q_rotate_vector, qmul, q_to_dcm, skew, q_dot, rk4_step
+from quaternion import q_from_axis_angle, q_conjugate, q_normalize, q_rotate_vector, qmul, q_to_dcm, skew, q_dot, rk4_step, dcm_to_q
 from simulate import omega_true, simulate_truth, simulate_sensors, magnetic_field_world, simulate_magnetometer
 from ekf import predict, propagate_P, update, q_angle_deg, run_filter, attitude_errors
+from triad import triad_frame, triad
 
 result = q_from_axis_angle([0, 0, 1], 90)
 expected = np.array([0.7071, 0, 0, 0.7071])
@@ -201,3 +202,42 @@ print("Test 73:", np.isclose(mag @ down, np.sin(np.radians(67))), mag @ down)
 ts, qs, ws = simulate_truth(omega_true)
 mag = simulate_magnetometer(qs)
 print("Test 74:", mag.shape == (2001, 3) and abs(np.linalg.norm(mag, axis=1).mean() - 1) < 0.01)
+
+
+
+# ---------- F2: TRIAD ----------
+
+
+down_w = np.array([0.0, 0.0, -1.0])
+m_w = magnetic_field_world()
+
+# Test 75: dcm_to_q undoes q_to_dcm, also for a 180 deg turn
+ok = True
+for axis, ang in [([1, 2, 3], 40), ([0, 0, 1], 90), ([1, 0, 0], 180), ([0, 1, 1], 179)]:
+    q = q_from_axis_angle(axis, ang)
+    ok = ok and q_angle_deg(dcm_to_q(q_to_dcm(q)), q) < 1e-6
+print("Test 75:", ok)
+
+# Test 76: the triad frame is a proper rotation (3 unit arrows, all at 90 deg, right-handed)
+M = triad_frame(down_w, m_w)
+print("Test 76:", np.allclose(M.T @ M, np.eye(3)) and np.isclose(np.linalg.det(M), 1.0))
+
+# Test 77: level body facing north, no noise -> TRIAD says "no turn"
+q = triad(down_w, m_w, down_w, m_w)
+print("Test 77:", np.allclose(q, [1, 0, 0, 0]), q)
+
+# Test 78: body turned 90 deg about z (pure yaw), no noise -> TRIAD finds the 90 deg yaw
+q_true = q_from_axis_angle([0, 0, 1], 90)
+b1 = q_rotate_vector(q_conjugate(q_true), down_w)
+b2 = q_rotate_vector(q_conjugate(q_true), m_w)
+q_est = triad(b1, b2, down_w, m_w)
+print("Test 78:", q_angle_deg(q_est, q_true) < 1e-6, q_est)
+
+# Test 79: full noisy run -> TRIAD every step, compare tilt and yaw error
+ts, qs, ws = simulate_truth(omega_true)
+gyro, accel, _ = simulate_sensors(qs, ws, dt=0.01)
+mag = simulate_magnetometer(qs)
+qs_triad = np.array([triad(accel[i], mag[i], down_w, m_w) for i in range(len(qs))])
+tilt, yaw = attitude_errors(qs_triad, qs)
+print("Test 79:", np.abs(tilt).mean() < np.abs(yaw).mean() < 10,
+      "mean tilt %.2f deg, mean yaw %.2f deg" % (np.abs(tilt).mean(), np.abs(yaw).mean()))
